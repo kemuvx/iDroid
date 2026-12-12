@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.net.Uri;
@@ -34,8 +35,8 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The phone's front: the panel showing what iOS presents, as large as this screen takes it
- * (the whole screen where the two have the same shape). Touches go to the digitizer; one
+ * The phone's front: the panel showing what iOS presents, fitted to the screen and aligned
+ * with its top edge. Touches go to the digitizer; one
  * beside the panel, where the shapes differ, enters it at its edge, and a finger coming in
  * over the rim of this screen is at the panel's edge (how iOS tells edge swipes such as
  * the one that goes Home). If iOS turns the panel off, a touch is the side button.
@@ -83,8 +84,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      */
     private final boolean watch;
     private final boolean mac;
+    private final boolean phone;
     private static final float WATCH_FILL = 0.70f;
     static final float WATCH_CORNER = 0.2f;
+    private static final float PHONE_CORNER = 0.12f;
     private volatile float pixelScale;  // this screen's pixels for one of the panel's
     /**
      * An iPad's panel is larger than a phone's screen shows well: two fingers make it larger
@@ -101,7 +104,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private boolean zooming;          // main thread: the gesture under way is the view's
     private float zoomFrom, zoomSpan, zoomAtX, zoomAtY;  // main thread: where the gesture began
     private Runnable onLayout;
-    private final android.graphics.Path outline = new android.graphics.Path();  // guarded by lock
+    private final Path outline = new Path();  // guarded by lock
+    private final Path bottomCorners = new Path();  // guarded by lock
+    private final Paint cornerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     /**
      * A watch seen from an angle (WatchCase turns it): the picture is drawn through this, and a
      * touch comes back through its inverse. Guarded by lock; `posed` false: seen from the front.
@@ -204,6 +209,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         super(context);
         Device device = Device.current(context);
         watch = device == Device.WATCH;
+        phone = device == Device.PHONE;
         mac = device == Device.MAC;
         if (mac) {
             int[] geom = Device.macPanelGeometry(context);
@@ -214,6 +220,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         readyAtLatest = watch ? WATCH_READY_MS : mac ? MAC_READY_MS : READY_AT_LATEST_MS;
         saverOn = saverOnNow();
         zoomButton = device == Device.PAD ? new ZoomButton(context) : null;
+        if (phone) setWillNotDraw(false);
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -350,7 +357,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
-    /** The panel's rectangle: as large as fits, in the middle. */
+    /** The panel's rectangle: fitted to the top for phones, centered for watches. */
     private void layoutScreen(int width, int height) {
         float aspect = defaultAspect;
         int panelWidth = 0, panelHeight = 0;
@@ -386,9 +393,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (w >= 2 * panelWidth) w = (float) Math.floor(w / panelWidth) * panelWidth;
         }
         h = w / aspect;
+        float left = (width - w) / 2;
+        float top = (height - h) / 2;
+        if (phone) {
+            // Use the same pixel bounds for the canvas, the GPU layer and the corner mask.
+            left = Math.round(left);
+            top = 0;
+            w = Math.round(w);
+            h = Math.round(h);
+        }
         pixelScale = panelWidth > 0 ? w / panelWidth : 0;
         laidOutSize = hostSize;  // 0 where the rectangle is not made for the host's pictures
-        float left = (width - w) / 2, top = (height - h) / 2;
         synchronized (lock) {
             if (zoomButton != null && zoom > 1f) {
                 // Larger, about the point the fingers left in the middle; never further than
@@ -402,12 +417,31 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 zoomY = (height / 2f - top) / h;
             }
             screen.set(left, top, left + w, top + h);
-            outline.rewind();
-            if (watch) outline.addRoundRect(screen, w * WATCH_CORNER, w * WATCH_CORNER, android.graphics.Path.Direction.CW);
+            if (watch) {
+                outline.rewind();
+                outline.addRoundRect(screen, w * WATCH_CORNER, w * WATCH_CORNER, Path.Direction.CW);
+            } else if (phone) {
+                float radius = Math.min(w * PHONE_CORNER, h / 2);
+                bottomCorners.rewind();
+                bottomCorners.addRect(screen, Path.Direction.CW);
+                bottomCorners.addRoundRect(screen, new float[] {0, 0, 0, 0, radius, radius, radius, radius},
+                        Path.Direction.CCW);
+            }
         }
         placeLayer();
+        if (phone) postInvalidate();
         Runnable told = onLayout;
         if (told != null) post(told);
+    }
+
+    @Override
+    public void onDrawForeground(Canvas canvas) {
+        super.onDrawForeground(canvas);
+        if (!phone) return;
+        // The window's foreground covers both the SurfaceView canvas and its GPU layer.
+        synchronized (lock) {
+            canvas.drawPath(bottomCorners, cornerPaint);
+        }
     }
 
     /**
