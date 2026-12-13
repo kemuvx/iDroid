@@ -223,12 +223,19 @@ public final class SettingsActivity extends Activity {
             PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390),
                     prefs.getInt(PhoneDisplay.SCALE, 3));
             LinearLayout screen = group(getString(R.string.phone_display));
-            row(screen, getString(R.string.phone_zoom), getString(R.string.phone_points, display.points),
-                    v -> chooseDisplay(prefs, display, true));
-            row(screen, getString(R.string.phone_quality), qualityLabel(display),
-                    v -> chooseDisplay(prefs, display, false));
-            // The default is worth knowing only while these still are; a choice just made says what it takes.
-            ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
+            PanelConfig panel = PanelConfig.selected(this);
+            int label = panel == null ? R.string.display_resolution_default :
+                    PanelConfig.NATIVE.equals(PanelConfig.mode(this)) ? R.string.display_resolution_native :
+                    R.string.display_resolution_custom_size;
+            String size = panel == null ? display.width + " × " + display.height : panel.width + " × " + panel.height;
+            row(screen, getString(R.string.display_resolution), getString(label, size), v -> chooseResolution(display));
+            if (panel == null) {
+                row(screen, getString(R.string.phone_zoom), getString(R.string.phone_points, display.points),
+                        v -> chooseDisplay(prefs, display, true));
+                row(screen, getString(R.string.phone_quality), qualityLabel(display),
+                        v -> chooseDisplay(prefs, display, false));
+                ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
+            }
         }
         g = group(getString(R.string.panel_brightness));
         android.widget.SeekBar brightness = new android.widget.SeekBar(this);
@@ -354,6 +361,87 @@ public final class SettingsActivity extends Activity {
             hint = getString(R.string.phone_next_boot);
             render();
         });
+    }
+
+    private void chooseResolution(PhoneDisplay display) {
+        PanelConfig nativePanel = PanelConfig.nativePanel(this);
+        java.util.List<String> modes = new java.util.ArrayList<>();
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        modes.add(PanelConfig.DEFAULT);
+        labels.add(getString(R.string.display_resolution_default, display.width + " × " + display.height));
+        if (nativePanel != null) {
+            modes.add(PanelConfig.NATIVE);
+            labels.add(getString(R.string.display_resolution_native, nativePanel.width + " × " + nativePanel.height));
+        }
+        modes.add(PanelConfig.CUSTOM);
+        labels.add(getString(R.string.display_resolution_custom));
+        ui.choose(getString(R.string.display_resolution), labels.toArray(new String[0]),
+                modes.indexOf(PanelConfig.mode(this)), which -> {
+                    String mode = modes.get(which);
+                    if (PanelConfig.CUSTOM.equals(mode)) promptCustomResolution(display);
+                    else applyResolution(mode, PanelConfig.NATIVE.equals(mode) ? nativePanel : null);
+                });
+    }
+
+    private void promptCustomResolution(PhoneDisplay display) {
+        PanelConfig current = PanelConfig.selected(this);
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(24), 0, dp(24), 0);
+        android.widget.EditText width = resolutionField(R.string.display_resolution_width,
+                current == null ? display.width : current.width);
+        android.widget.EditText height = resolutionField(R.string.display_resolution_height,
+                current == null ? display.height : current.height);
+        fields.addView(width);
+        fields.addView(height);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                .setTitle(R.string.display_resolution_custom)
+                .setView(fields)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            PanelConfig panel = null;
+            try {
+                panel = PanelConfig.customPanel(this, Integer.parseInt(width.getText().toString()),
+                        Integer.parseInt(height.getText().toString()));
+            } catch (NumberFormatException ignored) { }
+            if (panel == null) {
+                height.setError(getString(R.string.display_resolution_invalid));
+                return;
+            }
+            dialog.dismiss();
+            applyResolution(PanelConfig.CUSTOM, panel);
+        });
+    }
+
+    private android.widget.EditText resolutionField(int hint, int value) {
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        field.setHint(hint);
+        field.setText(Integer.toString(value));
+        field.setSelectAllOnFocus(true);
+        field.setContentDescription(getString(hint));
+        return field;
+    }
+
+    private void applyResolution(String mode, PanelConfig panel) {
+        PanelConfig current = PanelConfig.selected(this);
+        if (mode.equals(PanelConfig.mode(this)) &&
+                java.util.Objects.equals(current == null ? null : current.spec(), panel == null ? null : panel.spec()))
+            return;
+        android.content.Context app = getApplicationContext();
+        PanelConfig.select(app, mode, panel);
+        android.widget.Toast.makeText(this, R.string.display_resolution_restart, android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Kernel.restartPhone(app);
+            runOnUiThread(() -> {
+                startActivity(new android.content.Intent(app, MainActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                finish();
+            });
+        }, "restart iPhone display").start();
     }
 
     private void about() {

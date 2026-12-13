@@ -7,4 +7,13 @@
     <string name="phone_points">%1$d pt wide · fewer points enlarge the interface</string>
     <string name="phone_next_boot">Saved. Force stop iDroid in Android app settings and reopen it to apply. Default is 390 pt at 3×.</string>
     <string name="phone_quality_auto">Auto · 2× with Android Battery Saver at boot, otherwise 3×</string>
+    <string name="display_resolution">Display resolution</string>
+    <string name="display_resolution_default">iPhone layout (%1$s)</string>
+    <string name="display_resolution_native">Native Android (%1$s)</string>
+    <string name="display_resolution_custom">Custom resolution</string>
+    <string name="display_resolution_custom_size">Custom (%1$s)</string>
+    <string name="display_resolution_width">Width in pixels</string>
+    <string name="display_resolution_height">Height in pixels</string>
+    <string name="display_resolution_restart">iOS restarts to apply the resolution.</string>
+    <string name="display_resolution_invalid">Enter even portrait dimensions that fit this device’s display memory.</string>
 </resources>

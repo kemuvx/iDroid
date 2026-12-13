@@ -7,4 +7,13 @@
     <string name="phone_points">宽 %1$d 点 · 点数越少，界面越大</string>
     <string name="phone_next_boot">已保存。在安卓应用设置中强行停止 iDroid，再重新打开即可生效。默认宽度为 390 点，倍率为 3×。</string>
     <string name="phone_quality_auto">自动 · 启动时安卓处于省电模式用 2×，否则用 3×</string>
+    <string name="display_resolution">显示分辨率</string>
+    <string name="display_resolution_default">iPhone 布局（%1$s）</string>
+    <string name="display_resolution_native">Android 原生分辨率（%1$s）</string>
+    <string name="display_resolution_custom">自定义分辨率</string>
+    <string name="display_resolution_custom_size">自定义（%1$s）</string>
+    <string name="display_resolution_width">宽度（像素）</string>
+    <string name="display_resolution_height">高度（像素）</string>
+    <string name="display_resolution_restart">iOS 将重启以应用分辨率。</string>
+    <string name="display_resolution_invalid">请输入设备显示内存支持的竖屏偶数尺寸。</string>
 </resources>

@@ -215,7 +215,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             int[] geom = Device.macPanelGeometry(context);
             defaultAspect = (float) geom[0] / geom[1];
         } else {
-            defaultAspect = device.aspect;
+            PanelConfig panel = PanelConfig.selected(context);
+            defaultAspect = panel == null ? device.aspect : (float) panel.width / panel.height;
         }
         readyAtLatest = watch ? WATCH_READY_MS : mac ? MAC_READY_MS : READY_AT_LATEST_MS;
         saverOn = saverOnNow();
@@ -421,11 +422,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 outline.rewind();
                 outline.addRoundRect(screen, w * WATCH_CORNER, w * WATCH_CORNER, Path.Direction.CW);
             } else if (phone) {
-                float radius = Math.min(w * PHONE_CORNER, h / 2);
                 bottomCorners.rewind();
-                bottomCorners.addRect(screen, Path.Direction.CW);
-                bottomCorners.addRoundRect(screen, new float[] {0, 0, 0, 0, radius, radius, radius, radius},
-                        Path.Direction.CCW);
+                if (w < width || h < height) {
+                    float radius = Math.min(w * PHONE_CORNER, h / 2);
+                    bottomCorners.addRect(screen, Path.Direction.CW);
+                    bottomCorners.addRoundRect(screen, new float[] {0, 0, 0, 0, radius, radius, radius, radius},
+                            Path.Direction.CCW);
+                }
             }
         }
         placeLayer();

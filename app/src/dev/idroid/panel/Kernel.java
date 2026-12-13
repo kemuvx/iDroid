@@ -77,21 +77,37 @@ final class Kernel {
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         // Hardware rendering, where the GPU's host starts.
         Device device = Device.current(c);
-        PhoneDisplay display = null;
+        String displayMode = null;
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
+            int panelArg = extra.lastIndexOf("--panel");
+            boolean phoneDisplayOverride = extra.contains("--phone-display");
             int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
             // 只在启动时读取一次，保证内核与 GPU 使用同一个分辨率。
             PowerManager power = quality == PhoneDisplay.AUTO ? c.getSystemService(PowerManager.class) : null;
             try {
-                display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390), quality,
-                        power != null && power.isPowerSaveMode()).effective(extra);
+                PanelConfig panel = null;
+                if (!phoneDisplayOverride) {
+                    panel = panelArg < 0 ? PanelConfig.selected(c) :
+                            panelArg + 1 < extra.size() ? PanelConfig.parse(extra.get(panelArg + 1)) : null;
+                    if (panelArg >= 0 && panel == null) throw new IllegalArgumentException("Invalid --panel");
+                }
+                if (panel != null) {
+                    displayMode = panel.size();
+                    if (panelArg < 0) java.util.Collections.addAll(cmd, "--panel", panel.spec());
+                } else {
+                    PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390), quality,
+                            power != null && power.isPowerSaveMode()).effective(extra);
+                    if (display != null) {
+                        displayMode = display.mode();
+                        if (!phoneDisplayOverride) {
+                            cmd.add("--phone-display");
+                            cmd.add(display.spec());
+                        }
+                    }
+                }
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
-            }
-            if (display != null && !extra.contains("--phone-display")) {
-                cmd.add("--phone-display");
-                cmd.add(display.spec());
             }
         } else if (device == Device.MAC) {
             int[] geom = Device.macPanelGeometry(c);
@@ -100,7 +116,7 @@ final class Kernel {
             cmd.add("--touch-rotate");
             cmd.add("0");
         }
-        java.util.List<String> gpu = Gpu.start(c, home, display);
+        java.util.List<String> gpu = Gpu.start(c, home, displayMode);
         cmd.addAll(gpu);
         if (device.ios() && gpu.isEmpty()) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=
