@@ -215,6 +215,38 @@ passes whose multiple colour attachments are all `Private` (non-memoryless), so
 two-subpass remains the primary correctness fix and `TRANSIENT_ATTACHMENT` can be pursued
 independently as a bandwidth optimization.
 
+## Instanced fetch draws (Procreate brush dabs)
+
+Procreate's Round Brush left white bands along dab edges on the Adreno 750 (Lenovo
+TB321FU, Qualcomm driver `0x802fa028`, no `VK_EXT_rasterization_order_attachment_access`).
+`gpu-host --trace-draws` shows its canvas pass (2048x2048, four colour attachments) drawing
+each dab batch as one instanced triangle-strip draw: 4 vertices, about 100 instances, one
+in-place fetch draw per colour attachment (patch 0039 in `gpu/patches/metal2vulkan`).
+
+The triangle split above requires one instance, triangle-list topology and no primitive
+restart, so these draws stayed whole and their instances read the destination unordered --
+the same defect, one level up: Metal orders instances, Vulkan without rasterization order
+does not. A standalone Vulkan reproducer on the Adreno 750 (two-subpass own-inputs, instanced
+quads fetching their attachment) showed the same shape failing at dab edges (1642 wrong
+pixels of 241,428 inside the dab circles, 0 outside) and passing with separate draws and a
+by-region barrier between them (0 wrong); single-subpass failed wholesale (125k wrong),
+as cause 4 predicts. Forcing the copy form for every pass also drew cleanly in Procreate.
+
+The fix issues an instanced fetch draw one instance at a time (`order_fetch_split` once,
+then one draw per instance with the in-pass barrier between), under the same skip conditions
+as the triangle split. It is limited to triangle strips: splitting triangle-list instanced
+draws by instance re-enters the triangle split for each instance, and on the Adreno 750 that
+corrupted Procreate's colour-disc and canvas display passes (both rendered white, verified
+by bisecting builds between the 310 baseline and HEAD); the strip-only form leaves those
+passes untouched and draws correctly. On the Adreno 750, thick crossing Round Brush strokes that left white
+bands and nicks now draw continuously -- live, in reopened documents' thumbnails, and with
+the eraser and undo -- at about 750 ms of GPU time per second of drawing against about
+500 ms before. A runtime test (`instanced_fetches_in_one_draw_see_each_instance_in_place`)
+covers the split's recording; it runs under the CPU ICD in CI and was only compile-checked
+on the machine that produced the fix (no lavapipe there). Turnip crashes Procreate on canvas
+open for an unrelated reason and is tracked separately in
+`docs/procreate-rendering-handoff.md`.
+
 ## Verification
 
 Verified on Adreno 840 (clean production APK, no `files/gpu-host.args` or diagnostic
