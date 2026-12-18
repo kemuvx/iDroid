@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kemu <kemuvx@gmail.com>
+Date: Fri, 18 Dec 2026 16:28:50 +0700
+Subject: [PATCH] Runtime: keep two-subpass stores and restarts on Adreno
+
+On Qualcomm's Adreno 750 driver (0x802fa028), a two-subpass own-inputs pass loses the colour read in place when its memoryless scratch attachments omit their final stores, and the in-pass barrier between consecutive split framebuffer-fetch draws does not order the earlier draw's writes before the next draw's in-place reads.  Keep conservative stores for two-subpass passes and do not skip the restart between split draws there.  Procreate's canvas passes draw continuous strokes again instead of leaving a single dab.
+
+Signed-off-by: kemu <kemuvx@gmail.com>
+---
+ .../src/render_encoder.rs                     | 25 +++++++++++++++++--
+ .../metal2vulkan-runtime/src/render_pass.rs   |  6 +++++
+ 2 files changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index e6d3575e7d11bbee72e631bc26ef190587e28f9f..4e14b8be8077cadd5c4f37a6ba6b3c93740cd5f2 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -1345,6 +1345,11 @@ fn begin(
+     let can_upgrade_own_inputs =
+         !core.feedback_loop && crate::render_pass::can_defer_own_inputs(core, &pass, descriptor);
+     if !core.feedback_loop && !can_upgrade_own_inputs {
++        if core.adreno_two_subpasses && crate::render_pass::own_inputs(&pass) {
++            // Adreno's two-subpass render pass loses the colour read in place when a memoryless
++            // scratch's final store is omitted; keep the conservative stores there.
++            pass.discard = crate::pass::DiscardMask::EMPTY;
++        }
+         pass.objects = Some(crate::render_pass::begun(core, &pass)?);
+     }
+     // The attachments, and where the pass resolves the resolve textures, which the pass writes:
+@@ -3366,7 +3371,15 @@ impl RenderCommandEncoder {
+         if self.drew {
+             self.shadowed.iter_mut().for_each(Shadowed::barrier);
+         }
+-        if tail && self.drew_here {
++        // In a two-subpass render pass on Adreno, the in-pass barrier between consecutive split
++        // draws does not reliably order the earlier draw's writes before the next draw's in-place
++        // reads; end and begin the rendering there as an unsplit draw does.
++        let two_subpasses = self
++            .pass
++            .objects
++            .as_ref()
++            .is_some_and(|objects| objects.two_subpasses());
++        if tail && self.drew_here && !two_subpasses {
+             self.pixel_owed = true;
+             if let Some(building) = self.building.as_mut() {
+                 building.count(Metric::FetchRestartsSkipped);
+@@ -6598,7 +6611,7 @@ impl RenderCommandEncoder {
+         if !self.can_upgrade_own_inputs || !want {
+             return Ok(());
+         }
+-        let allow_discard = !self.begun && self.discard_allowed;
++        let allow_discard = !self.begun && self.discard_allowed && !self.core.adreno_two_subpasses;
+         let own = {
+             let building = (self.building.as_ref())
+                 .expect("an encoder holds its command buffer's recording until it ends");
+@@ -6609,6 +6622,11 @@ impl RenderCommandEncoder {
+                 .expect("an encoder holds its command buffer's recording until it ends");
+             building.keep_render_pass(own.held());
+             self.pass.objects = Some(own);
++            if self.core.adreno_two_subpasses {
++                // The two-subpass render pass cannot omit its memoryless scratches' final stores.
++                self.discard_allowed = false;
++                self.pass.discard = crate::pass::DiscardMask::EMPTY;
++            }
+             self.can_upgrade_own_inputs = false;
+             return Ok(());
+         }
+@@ -6617,6 +6635,9 @@ impl RenderCommandEncoder {
+         own.resume(&self.core)?;
+         self.execute_deferred(false);
+         self.discard_allowed = false;
++        if self.core.adreno_two_subpasses {
++            self.pass.discard = crate::pass::DiscardMask::EMPTY;
++        }
+         if self.drew {
+             self.shadowed.iter_mut().for_each(Shadowed::barrier);
+         }
+diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
+index bf684b4aeef95f47c96a494776dd6a7bd6534a3c..3d51a3ea38ba45a405f537049ca2ef4d7eccd637 100644
+--- a/crates/metal2vulkan-runtime/src/render_pass.rs
++++ b/crates/metal2vulkan-runtime/src/render_pass.rs
+@@ -792,6 +792,12 @@ impl Begun {
+         self.inputs
+     }
+ 
++    /// Whether this pass's render pass object carries the empty load subpass before its drawing
++    /// subpass.
++    pub(crate) fn two_subpasses(&self) -> bool {
++        self.held.begin.subpass > 0
++    }
++
+     /// The twin of the pass's object that loads every attachment, which a begin again after the
+     /// encoder ended the rendering early names: the one the device keeps, else a new one, which
+     /// it keeps; the pass's own object where it loads every attachment already. Made where it is
